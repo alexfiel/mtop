@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Hash,
   Layers,
+  BadgeCheck,
 } from "lucide-react";
 import {
   Collapsible,
@@ -119,6 +120,15 @@ export async function Sidebar() {
                   <Link href="/body-numbers">
                     <Hash />
                     <span>Body Numbers</span>
+                  </Link>
+                } />
+              </SidebarMenuItem>
+
+              <SidebarMenuItem>
+                <SidebarMenuButton render={
+                  <Link href="/mayorspermit">
+                    <BadgeCheck />
+                    <span>Mayor&apos;s Permit</span>
                   </Link>
                 } />
               </SidebarMenuItem>
