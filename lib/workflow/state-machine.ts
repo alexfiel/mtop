@@ -4,6 +4,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { findUnsettledViolationsForApplication } from "@/lib/violations";
 import {
   ApplicationWorkflowStatus,
   WorkflowActor,
@@ -105,6 +106,15 @@ export class WorkflowStateMachine {
           422
         );
       }
+    }
+
+    // Re-check the live registry: a ticket issued after inspection still blocks clearance.
+    const openViolations = await findUnsettledViolationsForApplication(applicationId);
+    if (openViolations.length > 0) {
+      throw new StateMachineError(
+        `Guard Failed: ${openViolations.length} unsettled traffic violation(s) on record. Fines must be settled before CTMO clearance.`,
+        422
+      );
     }
 
     if (!clearance.certificateNo || !clearance.clearedAt) {

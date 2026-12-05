@@ -7,6 +7,7 @@ import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import { InspectionDetails, WorkflowActor } from "../types";
 import { WorkflowStateMachine, StateMachineError } from "../state-machine";
+import { findUnsettledViolationsForFranchise, findUnsettledViolationsForApplication } from "@/lib/violations";
 
 export class TrafficDomainService {
   /**
@@ -37,20 +38,10 @@ export class TrafficDomainService {
         ? "PASSED"
         : "FAILED";
 
-    // Query violation registry for vehicle and operator
-    const plate = application.newFranchise?.mtopVehicle?.plateNumber;
-    const operatorId = application.newFranchise?.operatorId;
-
-    const violations = await prisma.violation.findMany({
-      where: {
-        status: { in: ["UNPAID", "PENDING"] },
-        OR: [
-          plate ? { tricycle: { plateNo: plate } } : {},
-          operatorId ? { driver: { operatorId } } : {},
-        ],
-      },
-      include: { type: true },
-    });
+    // Query violation registry for the franchise's vehicle, operator and drivers
+    const violations = application.newFranchiseId
+      ? await findUnsettledViolationsForFranchise(application.newFranchiseId)
+      : [];
 
     const certNumber = `CTMO-CLR-${new Date().getFullYear()}-${application.appyear}-${Math.floor(1000 + Math.random() * 9000)}`;
     const verificationHash = crypto
@@ -128,6 +119,17 @@ export class TrafficDomainService {
 
     if (clearance.inspectionStatus !== "PASSED") {
       throw new StateMachineError("Physical unit inspection must pass first.", 422);
+    }
+
+    // Fines are settled on the Violations page; refuse to clear while any ticket is still open.
+    const openViolations = await findUnsettledViolationsForApplication(applicationId);
+    if (openViolations.length > 0) {
+      throw new StateMachineError(
+        `${openViolations.length} unsettled traffic violation(s) remain (${openViolations
+          .map((v) => v.ticketNo)
+          .join(", ")}). Settle them on the Violations page first.`,
+        422
+      );
     }
 
     const updated = await prisma.trafficClearance.update({
