@@ -1,10 +1,21 @@
-export default function MayorsPermitPage() {
+import { getPermits, getPermitteeOptions } from "./actions";
+import { PermitClient } from "./component/permit-client";
+
+export const metadata = {
+  title: "Mayor's Permit | MTOP Portal",
+  description:
+    "Mayor's permit applications for tricycle drivers and operators: barangay and police/NBI clearance tracking, assessment, payment and issuance.",
+};
+
+export default async function MayorsPermitPage() {
+  const [permitRes, optionsRes] = await Promise.all([getPermits(), getPermitteeOptions()]);
+
   return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-        <h2 className="text-3xl font-bold tracking-tight">Mayor's Permit</h2>
-      </div>
-      <p className="text-muted-foreground">Mayor's permit issuance and records.</p>
-    </div>
+    <PermitClient
+      initialPermits={permitRes.success ? permitRes.permits : []}
+      loadError={permitRes.success ? null : permitRes.error}
+      drivers={optionsRes.success ? optionsRes.drivers : []}
+      operators={optionsRes.success ? optionsRes.operators : []}
+    />
   );
 }

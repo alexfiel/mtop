@@ -215,6 +215,7 @@ model NewFranchise {
   tasks FranchiseTasks[]
   drivers Driver[] @relation("FranchiseDrivers")
   driverHistories DriverAttachmentHistory[]
+  permits Permit[]
   isActive Boolean @default(false)
   isAssigned Boolean @default(false)
   assignedDate DateTime?
@@ -256,6 +257,7 @@ model Operator {
   vehicle      MTOPVehicle?
   drivers      Driver[]     @relation("OperatorDrivers")
   driverHistories DriverAttachmentHistory[]
+  permits      Permit[]
 }
 
 model MTOPVehicle {
@@ -486,6 +488,7 @@ model Driver {
   extraTricycles Tricycle[]  @relation("ExtraDriver")
   violations     Violation[]
   documents      Document[]
+  permits        Permit[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -520,17 +523,68 @@ model Tricycle {
 }
 
 model Permit {
-  id        String   @id @default(cuid())
-  permitNo  String   @unique
-  status    String   @default("ACTIVE") // ACTIVE, EXPIRED, REVOKED
-  issuedAt  DateTime @default(now())
-  expiresAt DateTime
+  id              String    @id @default(cuid())
+  applicationNo   String?   @unique // MPA-YYYY-XXXX, assigned when the application is filed
+  permitNo        String?   @unique // MP-YYYY-XXXX, assigned on issuance
+  permitType      String    @default("DRIVER") // DRIVER, OPERATOR
+  applicationType String    @default("NEW") // NEW, RENEWAL
+  permitYear      Int?
+  // Workflow: CLEARANCES_PENDING -> FOR_PAYMENT -> PAID -> ACTIVE -> EXPIRED / REVOKED; CANCELLED
+  status          String    @default("ACTIVE")
+  issuedAt        DateTime?
+  expiresAt       DateTime?
 
-  tricycleId String
-  tricycle   Tricycle @relation(fields: [tricycleId], references: [id])
+  feeAmount     Float     @default(0)
+  orNumber      String?
+  paidAt        DateTime?
+  issuedBy      String?
+  revokedAt     DateTime?
+  revokedBy     String?
+  revokedReason String?
+  remarks       String?
+
+  // Legacy link (Tricycle model)
+  tricycleId String?
+  tricycle   Tricycle? @relation(fields: [tricycleId], references: [id])
+
+  // Permittee links (current registry models)
+  driverId       String?
+  driver         Driver?       @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  operatorId     String?
+  operator       Operator?     @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+  newFranchiseId String?
+  newFranchise   NewFranchise? @relation(fields: [newFranchiseId], references: [id], onDelete: SetNull)
+
+  clearances PermitClearance[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([driverId])
+  @@index([operatorId])
+}
+
+// Clearances required for a Mayor's permit: BARANGAY plus POLICE or NBI
+model PermitClearance {
+  id            String    @id @default(cuid())
+  permitId      String
+  permit        Permit    @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  clearanceType String // BARANGAY, POLICE, NBI
+  referenceNo   String?
+  issuingOffice String? // e.g. "Barangay Cogon", "Tagbilaran City Police Station"
+  issuedDate    DateTime?
+  validUntil    DateTime?
+  documentUrl   String?
+  status        String    @default("PENDING") // PENDING, VERIFIED, REJECTED
+  verifiedBy    String?
+  verifiedAt    DateTime?
+  remarks       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([permitId, clearanceType])
 }
 
 // ViolationType is customizable by admin
