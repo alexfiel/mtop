@@ -57,6 +57,7 @@ import {
   releaseFranchiseRenewalAction,
 } from "@/app/franchise/renewal-actions";
 import { FranchiseBillingEngine } from "@/lib/workflow/billing-calculator";
+import { getUnsettledViolationsForFranchiseAction } from "@/app/(dashboard)/violations/actions";
 
 export type DomainType = WorkflowDomain;
 export type UserRoleType = WorkflowUserRole;
@@ -217,7 +218,11 @@ export function FranchiseApplication({
   const [ctmoEngineVerified, setCtmoEngineVerified] = useState(true);
   const [ctmoRoadworthy, setCtmoRoadworthy] = useState(true);
   const [ctmoBrakesLights, setCtmoBrakesLights] = useState(true);
-  const [ctmoViolationsCount, setCtmoViolationsCount] = useState(0);
+  const [ctmoViolations, setCtmoViolations] = useState<
+    Array<{ id: string; ticketNo: string; code: string; description: string; fineAmount: number; offender: string }>
+  >([]);
+  const [ctmoViolationsChecked, setCtmoViolationsChecked] = useState(false);
+  const ctmoViolationsCount = ctmoViolations.length;
   const [ctmoClearanceCert, setCtmoClearanceCert] = useState<string | null>(null);
 
   // 2. SP Resolution State
@@ -257,6 +262,35 @@ export function FranchiseApplication({
     }
   }, [initialApplication, initialTask, bodyNumber]);
 
+  // Pull unsettled tickets for this franchise's operator, drivers and plate from the violation registry.
+  const refreshCtmoViolations = React.useCallback(async () => {
+    const res = await getUnsettledViolationsForFranchiseAction(franchise.id);
+    if (!res.success) {
+      setCtmoViolationsChecked(false);
+      toast.error(res.error);
+      return null;
+    }
+    setCtmoViolations(res.violations);
+    setCtmoViolationsChecked(true);
+    return res.violations;
+  }, [franchise.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getUnsettledViolationsForFranchiseAction(franchise.id).then((res) => {
+      if (cancelled) return;
+      if (res.success) {
+        setCtmoViolations(res.violations);
+        setCtmoViolationsChecked(true);
+      } else {
+        toast.error(res.error);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [franchise.id]);
+
   // Claim Active Task
   const handleAssignToMe = () => {
     if (!activeTask) return;
@@ -290,12 +324,23 @@ export function FranchiseApplication({
       toast.error("CTMO Checklist Incomplete: Unit physical inspection must pass.");
       return;
     }
-    if (ctmoViolationsCount > 0) {
-      toast.error("CTMO Guard: Unsettled violations exist. Fines must be cleared first.");
+    setIsProcessing(true);
+    // Re-check the live registry so a ticket issued after this screen opened still blocks clearance.
+    const openViolations = await refreshCtmoViolations();
+    if (openViolations === null) {
+      setIsProcessing(false);
+      return;
+    }
+    if (openViolations.length > 0) {
+      setIsProcessing(false);
+      toast.error(
+        `CTMO Guard: ${openViolations.length} unsettled violation(s) (${openViolations
+          .map((v) => v.ticketNo)
+          .join(", ")}). Settle them on the Violations page first.`
+      );
       return;
     }
 
-    setIsProcessing(true);
     const certNo = `CTMO-CLR-2026-${String(bodyNumber).padStart(4, "0")}`;
     setCtmoClearanceCert(certNo);
 
@@ -740,12 +785,36 @@ export function FranchiseApplication({
               <div className="p-3 bg-slate-50 dark:bg-slate-900 rounded-lg border flex items-center justify-between">
                 <div>
                   <div className="font-semibold text-slate-700 dark:text-slate-300">City Traffic Violation Registry</div>
-                  <div className="text-slate-500">Active tickets for plate {vehiclePlateDisplay}</div>
+                  <div className="text-slate-500">
+                    Unsettled tickets for plate {vehiclePlateDisplay}, the operator and attached drivers
+                  </div>
                 </div>
                 <Badge variant={ctmoViolationsCount === 0 ? "secondary" : "destructive"}>
-                  {ctmoViolationsCount} Unsettled Violations
+                  {ctmoViolationsChecked ? `${ctmoViolationsCount} Unsettled Violations` : "Checking…"}
                 </Badge>
               </div>
+
+              {ctmoViolationsCount > 0 && (
+                <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-300 rounded-lg text-red-800 dark:text-red-300 space-y-1.5">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4" />
+                    Clearance blocked until these tickets are paid or settled
+                  </div>
+                  <ul className="space-y-0.5">
+                    {ctmoViolations.map((v) => (
+                      <li key={v.id} className="flex justify-between gap-2">
+                        <span>
+                          <span className="font-mono">{v.ticketNo}</span> · {v.code} · {v.offender}
+                        </span>
+                        <span>₱{v.fineAmount.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <a href="/violations" className="underline font-medium">
+                    Open the Violations page to settle them
+                  </a>
+                </div>
+              )}
 
               {ctmoClearanceCert && (
                 <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 rounded-lg text-emerald-800 text-xs">
@@ -762,7 +831,7 @@ export function FranchiseApplication({
             <CardFooter className="flex justify-end gap-2 border-t pt-3">
               <Button
                 onClick={handleIssueClearanceAndSubmitToSP}
-                disabled={isProcessing || !!ctmoClearanceCert}
+                disabled={isProcessing || !!ctmoClearanceCert || !ctmoViolationsChecked || ctmoViolationsCount > 0}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
               >
                 {ctmoClearanceCert ? "Clearance Issued & Submitted to SP" : "Issue Clearance & Submit to SP for Franchise Resolution"}
